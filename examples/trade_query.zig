@@ -63,7 +63,7 @@ fn runInner(gpa: std.mem.Allocator, http: *talon.http.client.TlsClient, io: std.
 
     // 强类型门面方法：结果类型可被 IDE 跳转/补全（resp.trade_status 等）。
     const resp = alipay.models.trade.Query.call(&client, .{ .out_trade_no = config.out_trade_no }, .{}) catch |e| {
-        if (client.last_error) |err| std.debug.print("gateway code={s} msg={s}\n", .{ err.code, err.msg });
+        if (client.last_error) |err| std.debug.print("{f}\n", .{err});
         return e;
     };
     std.debug.print("trade_no={?s} status={?s} amount={?s}\n", .{ resp.trade_no, resp.trade_status, resp.total_amount });

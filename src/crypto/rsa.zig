@@ -18,7 +18,8 @@ const half_bytes = max_modulus_bytes / 2;
 pub const Error = error{ SignFailed, VerifyFailed };
 
 /// SHA256withRSA / SHA1withRSA 签名。out 长度须等于模数字节数，写入原始签名字节。
-/// 默认走 CRT（约 3–4× 加速）；CRT 分量异常时回退直接 modexp，两路径结果一致。
+/// 默认走 CRT（约 3–4× 加速），回验失败回退直接 modexp；任一路径的产出都经公钥
+/// 回验后才返回，密钥损坏时返回 SignFailed 而非外发无效签名。
 pub fn sign(
     comptime hash: pkcs1v15.Hash,
     key: pkcs8.RsaPrivateKey,
@@ -33,7 +34,28 @@ pub fn sign(
     const em = em_buf[0..mlen];
     pkcs1v15.encode(hash, content, em) catch return error.SignFailed;
 
-    signCrt(modn, key, em, out) catch return signDirectEm(modn, key.d, em, out);
+    // Bellcore/Lenstra 防护：CRT 结果必须先用公钥回验 s^e mod n == em 才可外发——
+    // 密钥分量不自洽或计算故障产出的错误 CRT 签名，一旦被观测（page/sdk 场景
+    // 签名直达终端）即可用于分解 n、泄露私钥。回验失败回退直接 modexp。
+    const crt_ok = if (signCrt(modn, key, em, out)) |_|
+        signatureValid(modn, key.e, em, out)
+    else |_|
+        false;
+    if (crt_ok) return;
+
+    // 直接路径同样回验：d 损坏产出的垃圾签名不可利用，但宁可本地 SignFailed，
+    // 也不外发无效签名让故障只表现为网关侧不可解释的拒绝。
+    try signDirectEm(modn, key.d, em, out);
+    if (!signatureValid(modn, key.e, em, out)) return error.SignFailed;
+}
+
+/// 用公钥指数回验签名：s^e mod n 必须还原出 em（e 公开，用 vartime 幂即可）。
+fn signatureValid(modn: N, e: []const u8, em: []const u8, sig: []const u8) bool {
+    const sig_fe = N.Fe.fromBytes(modn, sig, .big) catch return false;
+    const back = modn.powWithEncodedPublicExponent(sig_fe, e, .big) catch return false;
+    var buf: [max_modulus_bytes]u8 = undefined;
+    back.toBytes(buf[0..em.len], .big) catch return false;
+    return std.mem.eql(u8, buf[0..em.len], em);
 }
 
 /// 直接 modexp：s = em^d mod n。作为 CRT 回退，也供回归对比。
@@ -126,8 +148,9 @@ pub fn verify(
         .sha256 => std.crypto.hash.sha2.Sha256,
     };
     const Sig = rsa_std.PKCS1v1_5Signature;
-    // std 的 verify 需 comptime 模数字节数；覆盖支付宝常见位宽。
+    // std 的 verify 需 comptime 模数字节数；覆盖支付宝常见位宽（128=旧 RSA/SHA1 1024-bit）。
     switch (mlen) {
+        128 => Sig.verify(128, sig[0..128].*, content, pk, Hash) catch return error.VerifyFailed,
         256 => Sig.verify(256, sig[0..256].*, content, pk, Hash) catch return error.VerifyFailed,
         384 => Sig.verify(384, sig[0..384].*, content, pk, Hash) catch return error.VerifyFailed,
         512 => Sig.verify(512, sig[0..512].*, content, pk, Hash) catch return error.VerifyFailed,

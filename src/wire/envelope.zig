@@ -10,6 +10,8 @@ pub const Envelope = struct {
     node: []const u8,
     /// 顶层 sign 值（原始 base64，借用 raw）；error_response 或缺失时为 null。
     sign: ?[]const u8,
+    /// 顶层 alipay_cert_sn（证书模式下网关回填，标识验签用的支付宝公钥证书）；缺失为 null。
+    cert_sn: ?[]const u8 = null,
     is_error: bool,
 };
 
@@ -91,6 +93,15 @@ fn findStringAfterKey(raw: []const u8, key: []const u8, from: usize) ?[]const u8
     return null;
 }
 
+/// 在成功节点之外的顶层区域找 `"key"` 的字符串值：先搜节点之后（网关惯常字段序），
+/// 找不到再回退节点之前的前缀（前缀不含节点本身，容忍字段序变化）。
+/// 注意：原始字节扫描、不感知嵌套深度，正确性依赖网关顶层除响应节点外
+/// 仅有字符串值字段（sign / alipay_cert_sn 等）这一响应形态。
+fn findTopLevelString(raw: []const u8, hit: anytype, key: []const u8) ?[]const u8 {
+    return findStringAfterKey(raw, key, hit.end) orelse
+        findStringAfterKey(raw[0 .. hit.end - hit.node.len], key, 0);
+}
+
 /// 解析响应 envelope。name_buf 提供成功节点名构造缓冲（>= method.len + 9）。
 pub fn parse(raw: []const u8, method: []const u8, name_buf: []u8) Error!Envelope {
     const success_name = try nodeName(method, name_buf);
@@ -106,8 +117,9 @@ pub fn parse(raw: []const u8, method: []const u8, name_buf: []u8) Error!Envelope
     if (findObjectAfterKey(raw, quoted, 0)) |hit| {
         // 防篡改：拒绝重复的成功节点。
         if (std.mem.indexOfPos(u8, raw, hit.end, quoted) != null) return error.BadResponse;
-        const sign = findStringAfterKey(raw, "\"sign\"", hit.end);
-        return .{ .node = hit.node, .sign = sign, .is_error = false };
+        const sign = findTopLevelString(raw, hit, "\"sign\"");
+        const cert_sn = findTopLevelString(raw, hit, "\"alipay_cert_sn\"");
+        return .{ .node = hit.node, .sign = sign, .cert_sn = cert_sn, .is_error = false };
     }
     if (findObjectAfterKey(raw, "\"error_response\"", 0)) |hit| {
         return .{ .node = hit.node, .sign = null, .is_error = true };
@@ -127,6 +139,16 @@ test "envelope: extract success node raw substring + sign" {
         env.node,
     );
     try std.testing.expectEqualStrings("ABC+/=", env.sign.?);
+}
+
+test "envelope: sign before node and alipay_cert_sn extraction" {
+    const raw =
+        \\{"sign":"EARLY","alipay_cert_sn":"4c3fe7b7767ab44c8ec828a552f016de","alipay_x_response":{"code":"10000"}}
+    ;
+    var buf: [128]u8 = undefined;
+    const env = try parse(raw, "alipay.x", &buf);
+    try std.testing.expectEqualStrings("EARLY", env.sign.?);
+    try std.testing.expectEqualStrings("4c3fe7b7767ab44c8ec828a552f016de", env.cert_sn.?);
 }
 
 test "envelope: nested braces and escaped quotes" {

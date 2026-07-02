@@ -60,6 +60,9 @@ const CodeHead = struct {
 /// 并发约束：会发起 HTTP 的 execute 必须在调用方的 zio 协程内调用——talon 在
 /// socket I/O 处挂起。非网络方法（pageExecute/sdkExecute/verifyNotify）无此约束。
 ///
+/// 非并发安全：execute 会重置内部 arena 并覆写 `last_error`，多协程并发调用同一
+/// Client 会产生悬垂引用与竞态。并发场景请每协程各持一个 Client，或外部串行化。
+///
 /// 返回 GatewayError/BusinessError 时，业务码/文案见 `last_error`。
 pub const Client = struct {
     gpa: Allocator,
@@ -77,6 +80,9 @@ pub const Client = struct {
     // 证书 SN（owned；预置字符串或由证书 PEM 计算所得）。
     app_cert_sn: ?[]const u8,
     root_cert_sn: ?[]const u8,
+    /// 配置的支付宝公钥证书的 SN（证书模式）。用于比对响应顶层 alipay_cert_sn，
+    /// 不一致说明支付宝已轮换证书（CertMismatch）。
+    alipay_pub_cert_sn: ?[32]u8,
 
     internal_arena: std.heap.ArenaAllocator,
     /// 最近一次网关/业务错误详情。GatewayError 返回后读取；
@@ -116,6 +122,13 @@ pub const Client = struct {
             root_sn = cert.computeRootSn(gpa, pem_str) catch return error.InvalidConfig;
         }
 
+        // 证书模式：记录所配支付宝公钥证书的 SN，供响应侧 alipay_cert_sn 比对（轮换检测）。
+        // signer 已解码过该证书 PEM 并持有 DER（pub_der），直接复用，避免双解码路径分叉。
+        var alipay_pub_sn: ?[32]u8 = null;
+        if (cfg.alipay_public_cert != null) {
+            alipay_pub_sn = cert.computeSn(gpa, signer.pub_der.?) catch return error.InvalidConfig;
+        }
+
         return .{
             .gpa = gpa,
             .http = http,
@@ -128,6 +141,7 @@ pub const Client = struct {
             .target = target,
             .app_cert_sn = app_sn,
             .root_cert_sn = root_sn,
+            .alipay_pub_cert_sn = alipay_pub_sn,
             .internal_arena = .init(gpa),
         };
     }
@@ -154,7 +168,8 @@ pub const Client = struct {
     /// 必须在 zio 协程内调用。返回值默认借用内部 arena（下次调用失效），传 `opts.out_arena` 可延长。
     ///
     /// 错误：GatewayError=业务码非 "10000"（详情见 `last_error`）；VerifyFailed=响应验签失败；
-    /// Transport/Timeout/Tls=网络层；EnvelopeNotFound/JsonParse=响应格式异常。
+    /// CertMismatch=证书模式下支付宝公钥证书已轮换；Transport/Timeout/Tls=网络层；
+    /// EnvelopeNotFound/JsonParse=响应格式异常。
     pub fn execute(self: *Client, comptime A: type, biz: A.Biz, opts: CallOptions) Error!A.Resp {
         var req_arena: std.heap.ArenaAllocator = .init(self.gpa);
         defer req_arena.deinit();
@@ -223,7 +238,8 @@ pub const Client = struct {
             if (opts.version == .v1 and std.mem.eql(u8, kv[0], "sign_type")) continue;
             try kept.append(a, .{ .key = kv[0], .value = kv[1] });
         }
-        const content = try canonical.build(a, kept.items);
+        // 通知验签串与官方 rsaCheckV1/V2 一致：保留空值参数（区别于请求签名的去空语义）。
+        const content = try canonical.buildKeepEmpty(a, kept.items);
         const sig = sign orelse return error.VerifyFailed;
         return self.signer.verify(content, sig);
     }
@@ -286,8 +302,15 @@ pub const Client = struct {
     }
 
     fn verifyNode(self: *Client, env: envelope.Envelope) Error!void {
+        // 先验签。alipay_cert_sn 是未签名数据，绝不能在验签前据其拒绝响应——
+        // 本地 SN 渲染与网关的任何分歧都会误伤全部有效请求。仅在验签失败时
+        // 用它把 VerifyFailed 细化为 CertMismatch（支付宝已轮换证书，须更新配置）。
         const sig = env.sign orelse return error.VerifyFailed;
-        try self.signer.verify(env.node, sig);
+        self.signer.verify(env.node, sig) catch {
+            if (self.alipay_pub_cert_sn) |expected| if (env.cert_sn) |got|
+                if (!std.mem.eql(u8, got, &expected)) return error.CertMismatch;
+            return error.VerifyFailed;
+        };
     }
 
     fn gatewayError(self: *Client, alloc: Allocator, node: []const u8) Error {

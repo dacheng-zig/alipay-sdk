@@ -4,7 +4,7 @@
 
 - **高性能**：复用连接池与 TLS 会话（`TlsClient` 由调用方持有）；私钥只在初始化时解析一次；每次请求用一块独立内存池（arena），用完整体回收；RSA 签名走常量时间幂运算（防时序侧信道），并借助中国剩余定理（CRT）加速，比直接计算约快 3.2×。
 - **DX 好**：高频接口用 comptime 强类型门面（`Api(...)` → `A.call`，返回类型具体、IDE 可跳转和补全），编译期就保证类型安全；其余低频接口照同一套 `Api` 自定义即可，也可直接用底层通用的 `execute`。
-- **安全**：默认开启同步响应验签；区分异步通知 V1/V2；证书模式 SN 自动计算。
+- **安全**：默认开启同步响应验签；区分异步通知 V1/V2；证书模式 SN 自动计算，响应侧 `alipay_cert_sn` 比对可检出支付宝证书轮换（`CertMismatch`）；CRT 签名带公钥回验（Bellcore/Lenstra 故障攻击防护），异常时回退直接 modexp。
 
 ## 快速上手
 
@@ -81,7 +81,7 @@ const r = try MyApi.call(&client, .{ .some_field = "x" }, .{}); // r: MyResp，I
 
 ```sh
 zig build                 # 编译库与示例
-zig build test            # 全部单元测试 + 集成测试（32 例）
+zig build test            # 全部单元测试 + 集成测试（26 例）
 zig build run-transfer    # 示例：单笔转账（需环境变量凭据）
 zig build run-trade_query # 示例：交易查询
 zig build run-verify_notify # 示例：异步通知验签
@@ -107,7 +107,7 @@ alipay (src/root.zig)   公共 API 出口
 
 - **待签串**：升序 / 去空 / 去 `sign` / 原值 `k=v&` 拼接，**签名前绝不 URL 编码**；`sign_type` 参与请求签名。
 - **响应验签**：对 `{method}_response` 节点的**原始大括号子串**验签，禁止重新序列化。
-- **异步通知**：V1（默认，标准交易/资金/协议）去 `sign`+`sign_type`；V2（仅生活号）仅去 `sign`。验签通过后须回纯文本 `success`。
+- **异步通知**：V1（默认，标准交易/资金/协议）去 `sign`+`sign_type`；V2（仅生活号）仅去 `sign`。待验串**保留空值参数**（与官方 rsaCheckV1/V2 一致，区别于请求签名的去空语义）。验签通过后须回纯文本 `success`。
 - **证书 SN**：`MD5(issuerDN_RFC2253 + serialNumber_decimal)`；issuerDN 为 RDN 相对 DER 反序、逗号后无空格。
 
 ## 非目标（本期不实现）

@@ -29,7 +29,11 @@ pub const Signer = struct {
             error.OutOfMemory => error.OutOfMemory,
             else => error.InvalidConfig,
         };
-        errdefer gpa.free(priv_der);
+        // 错误路径同样擦零后释放，与 deinit 一致，避免私钥残留在已归还堆内存。
+        errdefer {
+            std.crypto.secureZero(u8, priv_der);
+            gpa.free(priv_der);
+        }
         const key = pkcs8.parse(priv_der) catch return error.InvalidConfig;
         if (key.n.len > rsa.max_modulus_bytes) return error.InvalidConfig;
 
@@ -60,6 +64,8 @@ pub const Signer = struct {
     }
 
     pub fn deinit(self: *Signer) void {
+        // 私钥 DER 释放前擦零，避免密钥残留在已归还的堆内存中。
+        std.crypto.secureZero(u8, self.priv_der);
         self.gpa.free(self.priv_der);
         if (self.pub_der) |b| self.gpa.free(b);
         self.* = undefined;
@@ -135,5 +141,25 @@ test "CRT and direct modexp produce identical signature (vector regression)" {
     const enc = std.base64.standard.Encoder;
     var b64: [rsa.max_modulus_bytes * 2]u8 = undefined;
     const sig = enc.encode(b64[0..enc.calcSize(mlen)], crt_raw[0..mlen]);
+    try std.testing.expectEqualStrings(@embedFile("testdata/sign_expected_b64.txt"), sig);
+}
+
+test "corrupted CRT component falls back to correct direct signature (Bellcore guard)" {
+    const gpa = std.testing.allocator;
+    const priv_der = try pem.decode(gpa, @embedFile("testdata/app_priv_pkcs8.pem"));
+    defer gpa.free(priv_der);
+    const key = try pkcs8.parse(priv_der);
+
+    // 篡改 qinv：CRT 不报错但产出错误结果，公钥回验必须拦下并走直接 modexp。
+    var bad = key;
+    bad.qinv = key.dp;
+
+    const plain = @embedFile("testdata/sign_plain.txt");
+    var raw: [rsa.max_modulus_bytes]u8 = undefined;
+    try rsa.sign(.sha256, bad, plain, raw[0..key.n.len]);
+
+    const enc = std.base64.standard.Encoder;
+    var b64: [rsa.max_modulus_bytes * 2]u8 = undefined;
+    const sig = enc.encode(b64[0..enc.calcSize(key.n.len)], raw[0..key.n.len]);
     try std.testing.expectEqualStrings(@embedFile("testdata/sign_expected_b64.txt"), sig);
 }

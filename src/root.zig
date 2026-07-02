@@ -64,5 +64,4 @@ test {
     _ = @import("wire/envelope.zig");
     _ = @import("wire/timestamp.zig");
     _ = @import("models/root.zig");
-    _ = @import("integration_test.zig");
 }

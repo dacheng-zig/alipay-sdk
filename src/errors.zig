@@ -28,6 +28,9 @@ pub const Error = error{
     SignFailed,
     /// 响应/通知验签失败，或未配置验签公钥。
     VerifyFailed,
+    /// 证书模式下响应 alipay_cert_sn 与配置的支付宝公钥证书不符（支付宝证书已轮换，
+    /// 须更新 alipay_public_cert 配置）。
+    CertMismatch,
     // -- 业务（详情见 Client.last_error）--
     /// 网关返回业务码非 "10000"（含 error_response）。详情见 `last_error`。
     GatewayError,

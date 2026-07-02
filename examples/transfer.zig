@@ -62,7 +62,7 @@ fn runInner(gpa: std.mem.Allocator, http: *talon.http.client.TlsClient, io: std.
         .order_title = "示例转账",
         .payee_info = .{ .identity = "receiver@example.com", .identity_type = "ALIPAY_LOGON_ID" },
     }, .{}) catch |e| {
-        if (client.last_error) |err| std.debug.print("gateway code={s} msg={s}\n", .{ err.code, err.msg });
+        if (client.last_error) |err| std.debug.print("{f}\n", .{err});
         return e;
     };
     std.debug.print("transfer ok: status={?s} order_id={?s} pay_fund_order_id={?s}\n", .{ resp.status, resp.order_id, resp.pay_fund_order_id });
