@@ -19,7 +19,7 @@ const client = @import("client.zig");
 /// SDK 主入口，持有连接与签名器，编排调用全流程。
 pub const Client = client.Client;
 /// 单次调用可选参数（覆盖 Config 默认、控制验签与返回值分配）。
-pub const CallOptions = client.CallOptions;
+pub const Options = client.Options;
 /// 异步通知验签选项（V1/V2）。
 pub const NotifyOptions = client.NotifyOptions;
 pub const NotifyVersion = client.NotifyVersion;

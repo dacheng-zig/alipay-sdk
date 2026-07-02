@@ -28,18 +28,18 @@ pub fn Api(comptime method: []const u8, comptime BizContent: type, comptime Resp
         pub const Resp = Response;
 
         /// 发起 S2S（服务端到服务端）调用，返回强类型 `Response`（IDE 可跳转/补全）。
-        /// 语义同 `client.execute`：须在 zio 协程内调用；返回值生命周期见 CallOptions.out_arena。
-        pub fn call(client: *client_mod.Client, biz: BizContent, opts: client_mod.CallOptions) Error!Response {
+        /// 语义同 `client.execute`：须在 zio 协程内调用；返回值生命周期见 Options.out_arena。
+        pub fn call(client: *client_mod.Client, biz: BizContent, opts: client_mod.Options) Error!Response {
             return client.execute(@This(), biz, opts);
         }
 
         /// 页面跳转类接口：返回自动提交的 HTML 表单串（分配于 out_gpa）。不发起 HTTP。
-        pub fn page(client: *client_mod.Client, out_gpa: std.mem.Allocator, biz: BizContent, opts: client_mod.CallOptions) Error![]u8 {
+        pub fn page(client: *client_mod.Client, out_gpa: std.mem.Allocator, biz: BizContent, opts: client_mod.Options) Error![]u8 {
             return client.pageExecute(out_gpa, @This(), biz, opts);
         }
 
         /// App 端调用：返回 orderString（分配于 out_gpa）。不发起 HTTP。
-        pub fn sdk(client: *client_mod.Client, out_gpa: std.mem.Allocator, biz: BizContent, opts: client_mod.CallOptions) Error![]u8 {
+        pub fn sdk(client: *client_mod.Client, out_gpa: std.mem.Allocator, biz: BizContent, opts: client_mod.Options) Error![]u8 {
             return client.sdkExecute(out_gpa, @This(), biz, opts);
         }
     };

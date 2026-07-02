@@ -3,7 +3,7 @@
 支付宝开放平台 SDK for Zig 0.16.0。纯 Zig RSA2 签名/验签（零 C 依赖），基于 [talon](../talon) HTTP 客户端 + [zio](../zio) 协程驱动，时间戳用 [datetime](../datetime)。
 
 - **高性能**：复用连接池与 TLS 会话（`TlsClient` 由调用方持有）；私钥只在初始化时解析一次；每次请求用一块独立内存池（arena），用完整体回收；RSA 签名走常量时间幂运算（防时序侧信道），并借助中国剩余定理（CRT）加速，比直接计算约快 3.2×。
-- **DX 好**：高频接口用 comptime 强类型门面（`Api(...)` → `A.call`，返回类型具体、IDE 可跳转和补全），编译期就保证类型安全；其余低频接口照同一套 `Api` 自定义即可，也可直接用底层通用的 `execute`。
+- **DX 好**：接口用 comptime 强类型门面（`Api(...)` → `A.call`，返回类型具体、IDE 可跳转和补全），编译期就保证类型安全；SDK 未收录的接口照同一套 `Api` 自行定义即可，也可直接用底层通用的 `execute`。
 - **安全**：默认开启同步响应验签；区分异步通知 V1/V2；证书模式 SN 自动计算，响应侧 `alipay_cert_sn` 比对可检出支付宝证书轮换（`CertMismatch`）；CRT 签名带公钥回验（Bellcore/Lenstra 故障攻击防护），异常时回退直接 modexp。
 
 ## 快速上手
@@ -66,7 +66,7 @@ pub fn main(init: std.process.Init) !void {
 
 调用失败时业务/网关详情见 `client.last_error`（`?ErrorDetail`）。
 
-预置高频接口见 `alipay.models`：`trade.{Pay,Query,Refund,Close,PagePay}`、`fund.{UniTransfer,CommonQuery,PagePay,AccountQuery,AccountbookCreate,AccountbookQuery}`、`agreement.{PageSign,Query}`。
+`alipay.models` 当前已收录：`trade.{Pay,Precreate,Query,Refund,RefundQuery,Close,PagePay,WapPay,AppPay}`、`fund.{UniTransfer,CommonQuery,PagePay,AccountQuery,AccountbookCreate,AccountbookQuery}`、`agreement.{PageSign,Query}`、`bill.{DownloadUrlQuery}`。接口会持续补充；未收录的接口按下一节方式自行定义即可。
 
 ## 下游扩展任意接口
 
@@ -77,17 +77,48 @@ const MyApi = alipay.Api("alipay.some.new.api", MyBiz, MyResp);
 const r = try MyApi.call(&client, .{ .some_field = "x" }, .{}); // r: MyResp，IDE 可跳转
 ```
 
+## 新增一个接口（SDK 内置 + 示例，两步）
+
+1. **定义接口**：在 `src/models/<domain>.zig` 增加 `Biz` / `Resp` / `Api(...)` 三元组（新 domain 需在 `src/models/root.zig` 导出）。
+2. **写示例**：新建 `examples/<name>.zig`（build.zig 自动发现，无需改动），样板全部由 `examples/_harness.zig` 承担：
+
+```zig
+const std = @import("std");
+const harness = @import("harness");
+const alipay = @import("alipay");
+
+pub fn main(init: std.process.Init) !void {
+    return harness.run(init, demo); // 凭据加载/runtime/TLS/Client/错误打印都在 harness
+}
+
+fn demo(ctx: *harness.Ctx) !void {
+    const resp = try alipay.models.trade.Query.call(ctx.client, .{
+        .out_trade_no = "test_no_0001",
+    }, .{});
+    std.debug.print("status={?s}\n", .{resp.trade_status});
+}
+```
+
+之后 `zig build` 保证示例可编译，`zig build run-<name>` 即可实测（凭据内置沙箱账号）；失败时 harness 自动打印 `client.last_error`。示例业务参数直接写死在 demo 里。
+
 ## 构建与测试
 
 ```sh
-zig build                 # 编译库与示例
-zig build test            # 全部单元测试 + 集成测试（26 例）
-zig build run-transfer    # 示例：单笔转账（需环境变量凭据）
+zig build                 # 编译库与全部示例（examples/*.zig 自动发现）
+zig build test            # 全部单元测试 + 集成测试
+zig build run-bill_query  # 示例：查询对账单下载地址
+zig build run-refund_query # 示例：退款查询
+zig build run-trade_app_pay # 示例：App 支付（生成 orderStr，不发起 HTTP）
+zig build run-trade_close  # 示例：交易关闭
+zig build run-trade_page_pay # 示例：电脑网站支付（生成跳转 HTML，不发起 HTTP）
+zig build run-trade_precreate # 示例：当面付预下单（生成二维码码串）
 zig build run-trade_query # 示例：交易查询
-zig build run-verify_notify # 示例：异步通知验签
+zig build run-trade_wap_pay  # 示例：手机网站支付（生成跳转 HTML，不发起 HTTP）
+zig build run-transfer    # 示例：单笔转账
+zig build run-verify_notify # 示例：异步通知验签（离线自证，不走 harness）
 ```
 
-示例凭据走环境变量（不入库）：`ALIPAY_APP_ID` / `ALIPAY_APP_PRIVATE_KEY` / `ALIPAY_PUBLIC_KEY` [`/ ALIPAY_ENDPOINT`]。
+示例凭据默认取 `examples/_sandbox.zig` 内置沙箱账号（仅限沙箱，勿放生产凭据）；切生产/预发时用环境变量逐项覆盖：`ALIPAY_APP_ID` / `ALIPAY_APP_PRIVATE_KEY` / `ALIPAY_PUBLIC_KEY` / `ALIPAY_ENDPOINT`。
 
 ## 架构
 
@@ -99,7 +130,7 @@ alipay (src/root.zig)   公共 API 出口
 ├─ crypto/              signer / rsa(自实现签名+std验签) / pkcs8 / pkcs1v15 / cert / pem
 ├─ wire/                canonical(待签串) / form(URL编码) / envelope(原始子串提取) / timestamp(东八区)
 ├─ json.zig             comptime (反)序列化（省略 null 可选字段 / 忽略未知字段）
-├─ models/              预置高频接口
+├─ models/              已收录接口（持续补充）
 └─ errors.zig           分类 error set + ErrorDetail
 ```
 

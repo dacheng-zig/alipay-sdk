@@ -116,6 +116,8 @@ fn signCrt(modn: N, key: pkcs8.RsaPrivateKey, em: []const u8, out: []u8) Error!v
 
 /// 从 X509 SubjectPublicKeyInfo（DER）构造 std 公钥。
 pub fn publicKeyFromSpki(spki: []const u8) Error!rsa_std.PublicKey {
+    // std 的 der.Element.parse 对空输入会越界 panic，须先挡掉。
+    if (spki.len == 0) return error.VerifyFailed;
     const der = std.crypto.Certificate.der;
     const seq = der.Element.parse(spki, 0) catch return error.VerifyFailed;
     if (seq.identifier.tag != .sequence) return error.VerifyFailed;
@@ -124,6 +126,7 @@ pub fn publicKeyFromSpki(spki: []const u8) Error!rsa_std.PublicKey {
     const bitstr = der.Element.parse(spki, algo.slice.end) catch return error.VerifyFailed;
     if (bitstr.identifier.tag != .bitstring) return error.VerifyFailed;
     // BIT STRING 首字节为 unused-bits 计数（0），其后为 RSAPublicKey DER。
+    if (bitstr.slice.start + 1 > bitstr.slice.end) return error.VerifyFailed;
     const inner = spki[bitstr.slice.start + 1 .. bitstr.slice.end];
     return publicKeyFromRsaDer(inner);
 }

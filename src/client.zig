@@ -25,7 +25,7 @@ const max_response = 8 * 1024 * 1024;
 pub const NotifyVersion = enum { v1, v2 };
 
 /// 单次调用的可选参数。为 null 的字段回退到 Config 里的同名默认值。
-pub const CallOptions = struct {
+pub const Options = struct {
     /// 异步通知回调地址，覆盖 Config.notify_url。
     notify_url: ?[]const u8 = null,
     /// 同步跳转返回地址，覆盖 Config.return_url。
@@ -170,7 +170,7 @@ pub const Client = struct {
     /// 错误：GatewayError=业务码非 "10000"（详情见 `last_error`）；VerifyFailed=响应验签失败；
     /// CertMismatch=证书模式下支付宝公钥证书已轮换；Transport/Timeout/Tls=网络层；
     /// EnvelopeNotFound/JsonParse=响应格式异常。
-    pub fn execute(self: *Client, comptime A: type, biz: A.Biz, opts: CallOptions) Error!A.Resp {
+    pub fn execute(self: *Client, comptime A: type, biz: A.Biz, opts: Options) Error!A.Resp {
         var req_arena: std.heap.ArenaAllocator = .init(self.gpa);
         defer req_arena.deinit();
         const ra = req_arena.allocator();
@@ -194,7 +194,7 @@ pub const Client = struct {
     /// 页面跳转类接口（如 alipay.trade.page.pay）：返回自动提交到网关的 HTML 表单串。
     /// 由调用方将该 HTML 下发浏览器完成跳转。不发起 HTTP；返回值分配于 `out_gpa`，调用方负责释放。
     /// 等价方法：`A.page(&client, out_gpa, biz, opts)`。
-    pub fn pageExecute(self: *Client, out_gpa: Allocator, comptime A: type, biz: A.Biz, opts: CallOptions) Error![]u8 {
+    pub fn pageExecute(self: *Client, out_gpa: Allocator, comptime A: type, biz: A.Biz, opts: Options) Error![]u8 {
         var req_arena: std.heap.ArenaAllocator = .init(self.gpa);
         defer req_arena.deinit();
         const ra = req_arena.allocator();
@@ -207,7 +207,7 @@ pub const Client = struct {
     /// App 端调用：返回 orderString（URL 编码的已签名参数串），交由客户端 App SDK 唤起支付。
     /// 不发起 HTTP；返回值分配于 `out_gpa`，调用方负责释放。
     /// 等价方法：`A.sdk(&client, out_gpa, biz, opts)`。
-    pub fn sdkExecute(self: *Client, out_gpa: Allocator, comptime A: type, biz: A.Biz, opts: CallOptions) Error![]u8 {
+    pub fn sdkExecute(self: *Client, out_gpa: Allocator, comptime A: type, biz: A.Biz, opts: Options) Error![]u8 {
         var req_arena: std.heap.ArenaAllocator = .init(self.gpa);
         defer req_arena.deinit();
         const ra = req_arena.allocator();
@@ -246,14 +246,14 @@ pub const Client = struct {
 
     // ---- 内部 ----
 
-    fn resultAllocator(self: *Client, opts: CallOptions) Allocator {
+    fn resultAllocator(self: *Client, opts: Options) Allocator {
         if (opts.out_arena) |ar| return ar.allocator();
         _ = self.internal_arena.reset(.retain_capacity);
         return self.internal_arena.allocator();
     }
 
     /// 组装系统参数 + 签名，返回含 sign 的完整 pair 列表（分配于 arena）。
-    fn assembleSigned(self: *Client, arena: Allocator, method: []const u8, biz_json: []const u8, opts: CallOptions) Error![]Pair {
+    fn assembleSigned(self: *Client, arena: Allocator, method: []const u8, biz_json: []const u8, opts: Options) Error![]Pair {
         var ts_buf: [timestamp.len]u8 = undefined;
         const ts = try arena.dupe(u8, timestamp.bufWrite(&ts_buf, timestamp.now(self.io)));
 
@@ -282,7 +282,7 @@ pub const Client = struct {
         return pairs.toOwnedSlice(arena);
     }
 
-    fn buildFormBody(self: *Client, arena: Allocator, method: []const u8, biz_json: []const u8, opts: CallOptions) Error![]u8 {
+    fn buildFormBody(self: *Client, arena: Allocator, method: []const u8, biz_json: []const u8, opts: Options) Error![]u8 {
         const pairs = try self.assembleSigned(arena, method, biz_json, opts);
         return form.build(arena, pairs);
     }

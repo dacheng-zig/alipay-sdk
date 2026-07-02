@@ -33,7 +33,7 @@ pub const Config = struct {
     version: []const u8 = "1.0",
 
     // 验签来源：alipay_public_key 与 alipay_public_cert 二选一。
-    // 两者都为 null 时无法验签，须在 CallOptions 关闭 verify_response（仅调试）。
+    // 两者都为 null 时无法验签，须在 Options 关闭 verify_response（仅调试）。
     /// 支付宝公钥（X509 SubjectPublicKeyInfo 的 PEM body）。非证书模式使用。
     alipay_public_key: ?[]const u8 = null,
     /// 支付宝公钥证书（完整 X509 证书 PEM）。证书模式使用。
@@ -50,10 +50,10 @@ pub const Config = struct {
     /// 支付宝根证书 PEM 链；提供且 alipay_root_cert_sn 未给时，由 SDK 计算。
     alipay_root_cert: ?[]const u8 = null,
 
-    /// 异步通知回调地址默认值，可被 CallOptions.notify_url 覆盖。
+    /// 异步通知回调地址默认值，可被 Options.notify_url 覆盖。
     notify_url: ?[]const u8 = null,
-    /// 同步跳转返回地址默认值，可被 CallOptions.return_url 覆盖。
+    /// 同步跳转返回地址默认值，可被 Options.return_url 覆盖。
     return_url: ?[]const u8 = null,
-    /// 第三方代调用授权令牌默认值，可被 CallOptions.app_auth_token 覆盖。
+    /// 第三方代调用授权令牌默认值，可被 Options.app_auth_token 覆盖。
     app_auth_token: ?[]const u8 = null,
 };
